@@ -21,6 +21,7 @@ from packaging.utils import canonicalize_name
 
 from pipx import commands, constants, paths
 from pipx.animate import hide_cursor, show_cursor
+from pipx.app_owner import run_app_owner_command
 from pipx.colors import bold, green
 from pipx.commands.environment import ENVIRONMENT_VARIABLES
 from pipx.constants import (
@@ -363,6 +364,14 @@ def run_pipx_command(args: argparse.Namespace, subparsers: Dict[str, argparse.Ar
             args.json,
             args.short,
             args.pinned,
+        )
+    elif args.command == "app-owner":
+        return run_app_owner_command(
+            args.name,
+            args.venv,
+            args.expect,
+            home_dir=paths.ctx.home,
+            bin_dir=paths.ctx.bin_dir,
         )
     elif args.command == "interpreter":
         if args.interpreter_command == "list":
@@ -779,6 +788,40 @@ def _add_list(subparsers: argparse._SubParsersAction, shared_parser: argparse.Ar
     g.add_argument("--skip-maintenance", action="store_true", help="(deprecated) No-op")
 
 
+def _add_app_owner(
+    subparsers: argparse._SubParsersAction,
+    shared_parser: argparse.ArgumentParser,
+    venv_completer: VenvCompleter,
+) -> None:
+    p = subparsers.add_parser(
+        "app-owner",
+        help="Choose which installed venv provides an un-suffixed command",
+        description=textwrap.dedent(
+            """
+            Manage the owner of a command name in PIPX_BIN_DIR.
+
+            NAME is the un-suffixed command provided by the main package in
+            VENV.  The first selection uses --expect 0; after a successful
+            selection the generation is incremented.  Later selections must
+            pass the current generation with --expect.
+            """
+        ),
+        parents=[shared_parser],
+    )
+    p.add_argument("name", help="Name of the un-suffixed main-package command to own")
+    p.add_argument(
+        "venv",
+        help="Name of the installed pipx virtual environment (a key in 'pipx list --json' venvs)",
+    ).completer = venv_completer
+    p.add_argument(
+        "--expect",
+        nargs="?",
+        const="",
+        default=None,
+        help="Current command generation; use 0 for the first selection",
+    )
+
+
 def _add_interpreter(
     subparsers: argparse._SubParsersAction, shared_parser: argparse.ArgumentParser
 ) -> argparse.ArgumentParser:
@@ -990,6 +1033,8 @@ def get_command_parser() -> Tuple[argparse.ArgumentParser, Dict[str, argparse.Ar
     _add_reinstall(subparsers, completer_venvs.use, shared_parser)
     _add_reinstall_all(subparsers, shared_parser)
     _add_list(subparsers, shared_parser)
+    if constants.LINUX:
+        _add_app_owner(subparsers, shared_parser, completer_venvs.use)
     subparsers_with_subcommands["interpreter"] = _add_interpreter(subparsers, shared_parser)
     _add_run(subparsers, shared_parser)
     _add_runpip(subparsers, completer_venvs.use, shared_parser)

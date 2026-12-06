@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Collection, Dict, Tuple
 
 from pipx import paths
+from pipx.app_owner import AppOwnerManager
 from pipx.colors import bold
 from pipx.commands.common import VenvProblems, get_venv_summary, venv_health_check
 from pipx.constants import EXIT_CODE_LIST_PROBLEM, EXIT_CODE_OK, ExitCode
@@ -65,6 +66,7 @@ def list_json(venv_dirs: Collection[Path]) -> VenvProblems:
     spec_metadata: Dict[str, Any] = {
         "pipx_spec_version": PIPX_SPEC_VERSION,
         "venvs": {},
+        "app_owners": {},
     }
     all_venv_problems = VenvProblems()
     for venv_dir in venv_dirs:
@@ -76,6 +78,8 @@ def list_json(venv_dirs: Collection[Path]) -> VenvProblems:
 
         spec_metadata["venvs"][venv_dir.name] = {}
         spec_metadata["venvs"][venv_dir.name]["metadata"] = venv_metadata.to_dict()
+
+    spec_metadata["app_owners"] = AppOwnerManager(paths.ctx.home, paths.ctx.bin_dir).snapshot()
 
     print(json.dumps(spec_metadata, indent=4, sort_keys=True, cls=JsonEncoderHandlesPath))
     for warning_message in warning_messages:

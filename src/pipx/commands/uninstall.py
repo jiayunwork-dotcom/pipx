@@ -1,4 +1,5 @@
 import logging
+from contextlib import nullcontext
 from pathlib import Path
 from shutil import which
 from typing import TYPE_CHECKING, List, Optional, Set
@@ -6,6 +7,8 @@ from typing import TYPE_CHECKING, List, Optional, Set
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+from pipx import paths
+from pipx.app_owner import AppOwnerManager
 from pipx.commands.common import (
     add_suffix,
     can_symlink,
@@ -16,6 +19,7 @@ from pipx.constants import (
     EXIT_CODE_OK,
     EXIT_CODE_UNINSTALL_ERROR,
     EXIT_CODE_UNINSTALL_VENV_NONEXISTENT,
+    LINUX,
     MAN_SECTIONS,
     ExitCode,
 )
@@ -121,7 +125,14 @@ def _get_venv_resource_paths(
     return resource_paths
 
 
-def uninstall(venv_dir: Path, local_bin_dir: Path, local_man_dir: Path, verbose: bool) -> ExitCode:
+def uninstall(
+    venv_dir: Path,
+    local_bin_dir: Path,
+    local_man_dir: Path,
+    verbose: bool,
+    *,
+    update_app_owner_state: bool = True,
+) -> ExitCode:
     """Uninstall entire venv_dir, including main package and all injected
     packages.
 
@@ -134,24 +145,34 @@ def uninstall(venv_dir: Path, local_bin_dir: Path, local_man_dir: Path, verbose:
             print(f"{hazard}  Note: '{app}' still exists on your system and is on your PATH")
         return EXIT_CODE_UNINSTALL_VENV_NONEXISTENT
 
-    venv = Venv(venv_dir, verbose=verbose)
+    owner_manager = AppOwnerManager(paths.ctx.home, local_bin_dir) if LINUX else None
+    owner_lock = owner_manager.exclusive_lock() if owner_manager is not None else nullcontext()
 
-    bin_dir_app_paths = _get_venv_resource_paths("app", venv, venv.bin_path, local_bin_dir)
-    man_dir_paths = set()
-    for man_section in MAN_SECTIONS:
-        man_dir_paths |= _get_venv_resource_paths("man", venv, venv.man_path / man_section, local_man_dir / man_section)
+    with owner_lock:
+        venv = Venv(venv_dir, verbose=verbose)
 
-    for path in bin_dir_app_paths | man_dir_paths:
-        try:
-            safe_unlink(path)
-        except FileNotFoundError:
-            logger.info(f"tried to remove but couldn't find {path}")
-        else:
-            logger.info(f"removed file {path}")
+        bin_dir_app_paths = _get_venv_resource_paths("app", venv, venv.bin_path, local_bin_dir)
+        man_dir_paths = set()
+        for man_section in MAN_SECTIONS:
+            man_dir_paths |= _get_venv_resource_paths(
+                "man", venv, venv.man_path / man_section, local_man_dir / man_section
+            )
 
-    rmdir(venv_dir)
-    print(f"uninstalled {venv.name}! {stars}")
-    return EXIT_CODE_OK
+        for path in bin_dir_app_paths | man_dir_paths:
+            try:
+                safe_unlink(path)
+            except FileNotFoundError:
+                logger.info(f"tried to remove but couldn't find {path}")
+            else:
+                logger.info(f"removed file {path}")
+
+        rmdir(venv_dir)
+
+        if owner_manager is not None and update_app_owner_state:
+            owner_manager.record_venv_uninstalled_locked(venv_dir.name)
+
+        print(f"uninstalled {venv.name}! {stars}")
+        return EXIT_CODE_OK
 
 
 def uninstall_all(

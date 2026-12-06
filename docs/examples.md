@@ -153,6 +153,60 @@ black 18.9b0
 pipx 0.10.0
 ```
 
+## `pipx app-owner` example (Linux)
+
+When two installed environments expose the same un-suffixed command name, use
+`pipx app-owner` to choose which environment owns the command in
+`PIPX_BIN_DIR`. The `--expect` value is the command's current generation:
+`0` for the first selection, then the generation reported by `pipx list --json`.
+
+```shell
+# Two venvs both provide a command named `shared-tool`.
+pipx app-owner shared-tool tool-a --expect 0
+shared-tool --from-a
+
+# The first successful selection has generation 1. Switch to the other venv.
+pipx list --json | jq '.app_owners["shared-tool"]'
+# {
+#   "venv": "tool-a",
+#   "generation": 1,
+#   "state": "active"
+# }
+pipx app-owner shared-tool tool-b --expect 1
+shared-tool --from-b
+```
+
+Selecting the same environment again also advances the generation, so always
+use the generation from the most recent `app_owners` entry or the previous
+successful selection.
+
+Uninstalling the selected environment removes the published command entry and
+advances the generation while retaining the environment name:
+
+```shell
+pipx uninstall tool-b
+pipx list --json | jq '.app_owners["shared-tool"]'
+# {
+#   "venv": "tool-b",
+#   "generation": 3,
+#   "state": "inactive"
+# }
+```
+
+After installing the same environment name again, select it once more with the
+new current generation before the unsuffixed command is available:
+
+```shell
+pipx install some-package-providing-shared-tool
+pipx app-owner shared-tool tool-b --expect 3
+shared-tool --from-b
+```
+
+Uninstalling a different environment does not change the current owner. If
+another file, directory, or link occupies `PIPX_BIN_DIR/shared-tool`,
+`pipx list --json` reports `"state": "blocked"` and an attempted ownership
+change exits with status `1` without changing the previous selection.
+
 ## `pipx install-all` example
 
 ```shell

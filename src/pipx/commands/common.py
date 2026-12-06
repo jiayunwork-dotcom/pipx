@@ -14,8 +14,9 @@ import userpath  # type: ignore[import-not-found]
 from packaging.utils import canonicalize_name
 
 from pipx import paths
+from pipx.app_owner import AppOwnerManager
 from pipx.colors import bold, red
-from pipx.constants import MAN_SECTIONS, WINDOWS
+from pipx.constants import LINUX, MAN_SECTIONS, WINDOWS
 from pipx.emojis import hazard, stars
 from pipx.package_specifier import parse_specifier_for_install, valid_pypi_name
 from pipx.pipx_metadata_file import PackageInfo
@@ -115,6 +116,46 @@ def _copy_package_resource(dest_dir: Path, path: Path, suffix: str = "") -> None
 
 
 def _symlink_package_resource(
+    dest_dir: Path,
+    path: Path,
+    *,
+    force: bool,
+    suffix: str = "",
+    executable: bool = False,
+) -> None:
+    name_suffixed = add_suffix(path.name, suffix)
+    symlink_path = Path(dest_dir / name_suffixed)
+
+    if not symlink_path.parent.is_dir():
+        mkdir(symlink_path.parent)
+
+    if executable and LINUX:
+        # Keep app-owner transitions and pipx's link replacement in one
+        # critical section.  The manager decides whether this destination is
+        # protected by an existing ownership record.
+        owner_manager = AppOwnerManager(paths.ctx.home, dest_dir)
+        with owner_manager.exclusive_lock():
+            if owner_manager.should_skip_install_symlink_locked(symlink_path, path):
+                return
+            _create_symlink_package_resource(
+                dest_dir,
+                path,
+                force=force,
+                suffix=suffix,
+                executable=executable,
+            )
+        return
+
+    _create_symlink_package_resource(
+        dest_dir,
+        path,
+        force=force,
+        suffix=suffix,
+        executable=executable,
+    )
+
+
+def _create_symlink_package_resource(
     dest_dir: Path,
     path: Path,
     *,

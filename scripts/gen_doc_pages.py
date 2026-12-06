@@ -35,6 +35,7 @@ params = {
     "reinstall": get_help("reinstall"),
     "reinstallall": get_help("reinstall-all"),
     "list": get_help("list"),
+    "appowner": get_help("app-owner"),
     "interpreter": get_help("interpreter"),
     "run": get_help("run"),
     "runpip": get_help("runpip"),

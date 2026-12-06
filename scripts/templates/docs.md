@@ -48,6 +48,10 @@
 
 {{list}}
 
+### pipx app-owner
+
+{{appowner}}
+
 ### pipx interpreter
 
 {{interpreter}}

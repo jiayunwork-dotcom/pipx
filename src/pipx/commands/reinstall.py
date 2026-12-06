@@ -54,7 +54,13 @@ def reinstall(
     else:
         package_or_url = venv.main_package_name
 
-    uninstall(venv_dir, local_bin_dir, local_man_dir, verbose)
+    uninstall(
+        venv_dir,
+        local_bin_dir,
+        local_man_dir,
+        verbose,
+        update_app_owner_state=False,
+    )
 
     # in case legacy original dir name
     venv_dir = venv_dir.with_name(canonicalize_name(venv_dir.name))

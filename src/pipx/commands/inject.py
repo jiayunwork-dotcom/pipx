@@ -29,6 +29,7 @@ def inject_dep(
     include_dependencies: bool,
     force: bool,
     suffix: bool = False,
+    constraints_file: Optional[Path] = None,
 ) -> bool:
     logger.debug("Injecting package %s", package_spec)
 
@@ -89,6 +90,7 @@ def inject_dep(
         include_apps=include_apps,
         is_main_package=False,
         suffix=venv_suffix,
+        constraints_file=constraints_file,
     )
     if include_apps:
         run_post_install_actions(

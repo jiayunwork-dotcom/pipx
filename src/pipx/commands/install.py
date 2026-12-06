@@ -34,6 +34,7 @@ def install(
     preinstall_packages: Optional[List[str]],
     suffix: str = "",
     python_flag_passed=False,
+    constraints_file: Optional[Path] = None,
 ) -> ExitCode:
     """Returns pipx exit code."""
     # package_spec is anything pip-installable, including package_name, vcs spec,
@@ -104,6 +105,7 @@ def install(
                 include_apps=True,
                 is_main_package=True,
                 suffix=suffix,
+                constraints_file=constraints_file,
             )
             run_post_install_actions(
                 venv,

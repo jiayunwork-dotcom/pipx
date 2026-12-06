@@ -237,12 +237,17 @@ class Venv:
         include_apps: bool,
         is_main_package: bool,
         suffix: str = "",
+        constraints_file: Optional[Path] = None,
     ) -> None:
         # package_name in package specifier can mismatch URL due to user error
         package_or_url = fix_package_name(package_or_url, package_name)
 
         # check syntax and clean up spec and pip_args
         (package_or_url, pip_args) = parse_specifier_for_install(package_or_url, pip_args)
+
+        # The constraints file only protects pins during this pip invocation;
+        # it must never be recorded in the package's stored pip_args.
+        effective_pip_args = [*pip_args, "--constraint", str(constraints_file)] if constraints_file else pip_args
 
         logger.info("Installing %s", package_descr := full_package_description(package_name, package_or_url))
         with animate(f"installing {package_descr}", self.do_animation):
@@ -254,7 +259,7 @@ class Venv:
                 "pip",
                 "--no-input",
                 "install",
-                *pip_args,
+                *effective_pip_args,
                 package_or_url,
             ]
             # no logging because any errors will be specially logged by
@@ -348,7 +353,7 @@ class Venv:
     def get_venv_metadata_for_package(self, package_name: str, package_extras: Set[str]) -> VenvMetadata:
         data_start = time.time()
         venv_metadata = inspect_venv(package_name, package_extras, self.bin_path, self.python_path, self.man_path)
-        logger.info(f"get_venv_metadata_for_package: {1e3*(time.time()-data_start):.0f}ms")
+        logger.info(f"get_venv_metadata_for_package: {1e3 * (time.time() - data_start):.0f}ms")
         return venv_metadata
 
     def update_package_metadata(
@@ -397,6 +402,12 @@ class Venv:
         )
         pip_list = json.loads(cmd_run.stdout.strip())
         return {x["name"] for x in pip_list}
+
+    def list_installed_packages_with_versions(self) -> Dict[str, str]:
+        """Return a mapping of installed distribution names to their versions."""
+        cmd_run = run_subprocess([str(self.python_path), "-m", "pip", "list", "--format=json"])
+        pip_list = json.loads(cmd_run.stdout.strip())
+        return {x["name"]: x["version"] for x in pip_list}
 
     def _find_entry_point(self, app: str) -> Optional[EntryPoint]:
         if not self.python_path.exists():
@@ -453,10 +464,14 @@ class Venv:
         include_apps: bool,
         is_main_package: bool,
         suffix: str = "",
+        constraints_file: Optional[Path] = None,
     ) -> None:
         logger.info("Upgrading %s", package_descr := full_package_description(package_name, package_or_url))
+        extra_pip_args = ["--constraint", str(constraints_file)] if constraints_file is not None else []
         with animate(f"upgrading {package_descr}", self.do_animation):
-            pip_process = self._run_pip(["--no-input", "install"] + pip_args + ["--upgrade", package_or_url])
+            pip_process = self._run_pip(
+                ["--no-input", "install"] + pip_args + extra_pip_args + ["--upgrade", package_or_url]
+            )
         subprocess_post_check(pip_process)
 
         self.update_package_metadata(

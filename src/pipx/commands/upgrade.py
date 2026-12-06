@@ -7,6 +7,14 @@ from typing import Dict, List, Optional, Sequence
 from pipx import commands, paths
 from pipx.colors import bold, red
 from pipx.commands.common import expose_resources_globally
+from pipx.commands.pin import (
+    collect_pinned_packages,
+    preserve_pinned_venv,
+    remove_constraints_file,
+    verify_pinned_packages_installed,
+    verify_pins_after_operation,
+    write_pins_constraints_file,
+)
 from pipx.constants import EXIT_CODE_OK, ExitCode
 from pipx.emojis import sleep
 from pipx.package_specifier import parse_specifier_for_upgrade
@@ -23,6 +31,7 @@ def _upgrade_package(
     is_main_package: bool,
     force: bool,
     upgrading_all: bool,
+    constraints_file: Optional[Path] = None,
 ) -> int:
     """Returns 1 if package version changed, 0 if same version"""
     package_metadata = venv.package_metadata[package_name]
@@ -50,6 +59,7 @@ def _upgrade_package(
         include_apps=package_metadata.include_apps,
         is_main_package=is_main_package,
         suffix=package_metadata.suffix,
+        constraints_file=constraints_file,
     )
 
     package_metadata = venv.package_metadata[package_name]
@@ -164,33 +174,55 @@ def _upgrade_venv(
             wrap_message=False,
         )
 
+    # Snapshot the pins from the metadata before touching the environment and
+    # make sure they still describe what is actually installed.
+    pinned_packages = collect_pinned_packages(venv)
+    if pinned_packages:
+        verify_pinned_packages_installed(venv, pinned_packages)
+        constraints_file: Optional[Path] = write_pins_constraints_file(venv, pinned_packages)
+    else:
+        constraints_file = None
+
     # Upgrade shared libraries (pip, setuptools and wheel)
     venv.upgrade_packaging_libraries(pip_args)
 
     versions_updated = 0
 
-    package_name = venv.main_package_name
-    versions_updated += _upgrade_package(
-        venv,
-        package_name,
-        pip_args,
-        is_main_package=True,
-        force=force,
-        upgrading_all=upgrading_all,
-    )
-
-    if include_injected:
-        for package_name in venv.package_metadata:
-            if package_name == venv.main_package_name:
-                continue
+    try:
+        with preserve_pinned_venv(venv, pinned_packages):
+            package_name = venv.main_package_name
             versions_updated += _upgrade_package(
                 venv,
                 package_name,
                 pip_args,
-                is_main_package=False,
+                is_main_package=True,
                 force=force,
                 upgrading_all=upgrading_all,
+                constraints_file=constraints_file,
             )
+
+            if include_injected:
+                for package_name in venv.package_metadata:
+                    if package_name == venv.main_package_name:
+                        continue
+                    versions_updated += _upgrade_package(
+                        venv,
+                        package_name,
+                        pip_args,
+                        is_main_package=False,
+                        force=force,
+                        upgrading_all=upgrading_all,
+                        constraints_file=constraints_file,
+                    )
+
+            # Pins must survive the upgrade untouched, even when upgrading a
+            # different package would otherwise drag the pinned distribution
+            # to another version.
+            if pinned_packages:
+                verify_pins_after_operation(venv, pinned_packages)
+    finally:
+        if constraints_file is not None:
+            remove_constraints_file(constraints_file)
 
     return versions_updated
 

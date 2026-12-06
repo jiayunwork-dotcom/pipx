@@ -12,6 +12,7 @@ from packaging.utils import canonicalize_name
 
 from package_info import PKG
 from pipx import constants, main, paths, pipx_metadata_file, util
+from pipx.pipx_metadata_file import _json_decoder_object_hook
 
 WIN = sys.platform.startswith("win")
 
@@ -218,6 +219,33 @@ def remove_venv_interpreter(venv_name):
     assert venv_python_path.is_file()
     venv_python_path.unlink()
     assert not venv_python_path.is_file()
+
+
+def get_venv_pipx_metadata(venv_name: str) -> dict:
+    """Return the raw pipx metadata JSON for an installed venv."""
+    venv_dir = Path(paths.ctx.venvs) / canonicalize_name(venv_name)
+    with open(venv_dir / "pipx_metadata.json", encoding="utf-8") as fh:
+        return json.load(fh, object_hook=_json_decoder_object_hook)
+
+
+def get_venv_installed_version(venv_name: str, package_name: str) -> Optional[str]:
+    """Return the version of a distribution installed inside a pipx venv."""
+    _, venv_python_path, _ = util.get_venv_paths(paths.ctx.venvs / canonicalize_name(venv_name))
+    check_script = (
+        "import sys\n"
+        "from importlib.metadata import PackageNotFoundError, version\n"
+        "try:\n"
+        "    print(version(sys.argv[1]))\n"
+        "except PackageNotFoundError:\n"
+        "    sys.exit(1)\n"
+    )
+    completed = util.run_subprocess(
+        [str(venv_python_path), "-c", check_script, package_name],
+        capture_stderr=False,
+    )
+    if completed.returncode:
+        return None
+    return completed.stdout.strip()
 
 
 skip_if_windows = pytest.mark.skipif(sys.platform.startswith("win"), reason="This behavior is undefined on Windows")

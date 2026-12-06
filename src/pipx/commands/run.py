@@ -8,14 +8,20 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from shutil import which
-from typing import List, NoReturn, Optional, Union
+from typing import List, NoReturn, Optional, Tuple, Union
 
 from packaging.requirements import InvalidRequirement, Requirement
 
 from pipx import paths
 from pipx.commands.common import package_name_from_spec
-from pipx.constants import TEMP_VENV_EXPIRATION_THRESHOLD_DAYS, WINDOWS
+from pipx.constants import TEMP_VENV_EXPIRATION_THRESHOLD_DAYS, WINDOWS, ExitCode
 from pipx.emojis import hazard
+from pipx.run_cache import (
+    MODE_INSTALL,
+    MODE_READY,
+    MODE_WAIT,
+    RunCacheManager,
+)
 from pipx.util import (
     PipxError,
     exec_app,
@@ -216,18 +222,24 @@ def run(
         )
 
 
-def _download_and_run(
+def prepare_run_environment(
     venv_dir: Path,
     package_or_url: str,
     app: str,
     app_filename: str,
-    app_args: List[str],
     python: str,
     pip_args: List[str],
     venv_args: List[str],
     use_cache: bool,
     verbose: bool,
-) -> NoReturn:
+) -> Tuple[Venv, str, str]:
+    """Create/reuse the environment at ``venv_dir``, install the spec and
+    resolve the application executable.
+
+    Returns the :class:`Venv` together with the (possibly defaulted) app name
+    and filename.  The application is *not* executed here; callers decide
+    whether to run it directly or register cache state first.
+    """
     venv = Venv(venv_dir, python=python, verbose=verbose)
     venv.check_upgrade_shared_libs(pip_args=pip_args, verbose=verbose)
 
@@ -275,7 +287,124 @@ def _download_and_run(
         # Let future _remove_all_expired_venvs know to remove this
         (venv_dir / VENV_EXPIRED_FILENAME).touch()
 
+    return venv, app, app_filename
+
+
+def _download_and_run(
+    venv_dir: Path,
+    package_or_url: str,
+    app: str,
+    app_filename: str,
+    app_args: List[str],
+    python: str,
+    pip_args: List[str],
+    venv_args: List[str],
+    use_cache: bool,
+    verbose: bool,
+) -> NoReturn:
+    venv, app, app_filename = prepare_run_environment(
+        venv_dir,
+        package_or_url,
+        app,
+        app_filename,
+        python,
+        pip_args,
+        venv_args,
+        use_cache,
+        verbose,
+    )
     venv.run_app(app, app_filename, app_args)
+
+
+def run_cached(
+    app: str,
+    spec: str,
+    app_args: List[str],
+    python: str,
+    pip_args: List[str],
+    venv_args: List[str],
+    verbose: bool,
+    cache_slots: int,
+) -> ExitCode:
+    """Run ``app`` from ``spec`` inside the slot-limited ``run_cache``.
+
+    The parameter group (SPEC, APP, interpreter and install options) maps to
+    one shared environment.  Concurrent callers for the same group install at
+    most once; completed environments are reused and apps run in parallel.
+    Every process keeps a lease on its environment for the whole
+    create/install/run lifetime so slot eviction and ``run-cache prune`` never
+    remove an environment that is still in use.
+    """
+    if not spec:
+        raise PipxError("--cache-slots requires --spec SPEC.")
+
+    if WINDOWS:
+        app_filename = f"{app}.exe"
+    else:
+        app_filename = app
+
+    manager = RunCacheManager(paths.ctx.home)
+    group = RunCacheManager.make_group(
+        spec=spec,
+        app=app,
+        python=python,
+        pip_args=pip_args,
+        venv_args=venv_args,
+    )
+    claim = manager.prepare(group, cache_slots)
+    lease = claim.lease
+
+    try:
+        if claim.mode == MODE_WAIT:
+            state = manager.wait_for_install(claim)
+            env_dir = claim.env_dir
+            # This caller is about to run the shared environment itself;
+            # register a lease so pruning cannot race the startup gap.
+            lease = manager.add_run_lease(claim.env_id)
+            resolved_app = state.get("resolved_app") or app
+            resolved_filename = state.get("resolved_app_filename") or app_filename
+        elif claim.mode == MODE_READY:
+            state = claim.state
+            env_dir = claim.env_dir
+            resolved_app = state.get("resolved_app") or app
+            resolved_filename = state.get("resolved_app_filename") or app_filename
+        elif claim.mode == MODE_INSTALL:
+            env_dir = claim.env_dir
+            try:
+                venv, resolved_app, resolved_filename = prepare_run_environment(
+                    env_dir,
+                    spec,
+                    app,
+                    app_filename,
+                    python,
+                    pip_args,
+                    venv_args,
+                    use_cache=True,
+                    verbose=verbose,
+                )
+            except BaseException as exc:
+                manager.mark_failed(claim.env_id, exc)
+                raise
+            manager.mark_ready(
+                claim.env_id,
+                resolved_app=resolved_app,
+                resolved_app_filename=resolved_filename,
+            )
+        else:  # pragma: no cover - defensive
+            raise PipxError(f"Unknown run-cache claim mode {claim.mode!r}.")
+
+        venv = Venv(env_dir)
+        # On POSIX this replaces the current process (same PID, so the lease
+        # stays valid until the application exits).  If exec is mocked or the
+        # process cannot be replaced, the finally releases our lease instead.
+        venv.run_app(resolved_app, resolved_filename, app_args)
+    finally:
+        if lease is not None:
+            lease.release()
+
+    # run_app() is NoReturn; this is only reached on platforms/paths where it
+    # returns, in which case the application status is not available here.
+    return ExitCode(1)
 
 
 def _get_temporary_venv_path(requirements: List[str], python: str, pip_args: List[str], venv_args: List[str]) -> Path:

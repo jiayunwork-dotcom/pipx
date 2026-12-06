@@ -37,6 +37,7 @@ from pipx.interpreter import (
     InterpreterResolutionError,
     find_python_interpreter,
 )
+from pipx.run_cache import parse_cache_slots_limit, validate_cache_slots_args
 from pipx.util import PipxError, mkdir, pipx_wrap, rmdir
 from pipx.venv import VenvContainer
 from pipx.version import version as __version__
@@ -265,6 +266,17 @@ def run_pipx_command(args: argparse.Namespace, subparsers: Dict[str, argparse.Ar
             return EXIT_CODE_SPECIFIED_PYTHON_EXECUTABLE_NOT_FOUND
 
     if args.command == "run":
+        if args.cache_slots is not None:
+            return commands.run_cached(
+                args.app_with_args[0],
+                args.spec,
+                args.app_with_args[1:],
+                args.python,
+                pip_args,
+                venv_args,
+                verbose,
+                parse_cache_slots_limit(args.cache_slots),
+            )
         commands.run(
             args.app_with_args[0],
             args.spec,
@@ -385,6 +397,14 @@ def run_pipx_command(args: argparse.Namespace, subparsers: Dict[str, argparse.Ar
             return EXIT_CODE_OK
         else:
             raise PipxError(f"Unknown interpreter command {args.interpreter_command}")
+    elif args.command == "run-cache":
+        if args.run_cache_command == "prune":
+            return commands.prune_run_cache()
+        elif args.run_cache_command is None:
+            subparsers["run-cache"].print_help()
+            return EXIT_CODE_OK
+        else:
+            raise PipxError(f"Unknown run-cache command {args.run_cache_command}")
     elif args.command == "pin":
         return commands.pin(venv_dir, verbose, skip_list, args.injected_only)
     elif args.command == "unpin":
@@ -877,6 +897,25 @@ def _add_run(subparsers: argparse._SubParsersAction, shared_parser: argparse.Arg
         help="Do not reuse cached virtual environment if it exists",
     )
     p.add_argument(
+        "--cache-slots",
+        dest="cache_slots",
+        type=str,
+        default=None,
+        metavar="N",
+        help=(
+            "Run APP from --spec SPEC inside a slot-limited persistent cache in "
+            "$PIPX_HOME/run_cache. N is a positive decimal integer and the first "
+            "valid use fixes N for the current PIPX_HOME; later uses must pass the "
+            "same N (a different value exits 1). Environments are counted from "
+            "creation and shared by identical SPEC/APP/Python/install-options "
+            "groups; when the limit is reached the oldest idle environment is "
+            "evicted, and if every environment is in use the command exits 1 "
+            "without waiting. Requires --spec and cannot be combined with "
+            "--path, --pypackages, --no-cache or --global. Clean idle "
+            "environments with 'pipx run-cache prune'."
+        ),
+    )
+    p.add_argument(
         "app_with_args",
         metavar="app ...",
         nargs=argparse.REMAINDER,
@@ -898,6 +937,43 @@ def _add_run(subparsers: argparse._SubParsersAction, shared_parser: argparse.Arg
     p.usage = re.sub(r"^usage: ", "", p.format_usage())
     # add a double-dash to usage text to show requirement before app
     p.usage = re.sub(r"\.\.\.", "app ...", p.usage)
+
+
+def _add_run_cache(
+    subparsers: argparse._SubParsersAction, shared_parser: argparse.ArgumentParser
+) -> argparse.ArgumentParser:
+    p: argparse.ArgumentParser = subparsers.add_parser(
+        "run-cache",
+        help="Manage the slot-limited cache used by 'pipx run --cache-slots'",
+        description=textwrap.dedent(
+            """
+            Manage the controlled environments created by
+            'pipx run --cache-slots N --spec SPEC APP [ARGS...]'.
+
+            'pipx run-cache prune' removes every idle controlled environment
+            in the current PIPX_HOME. Environments still in use by a creating
+            pipx call, an installation subprocess or a running application are
+            retained; the fixed slot limit (N) is kept. The command exits 0
+            even when there is nothing to remove.
+            """
+        ),
+        parents=[shared_parser],
+    )
+    s = p.add_subparsers(
+        title="subcommands",
+        description="Get help for commands with pipx run-cache COMMAND --help",
+        dest="run_cache_command",
+    )
+    s.add_parser(
+        "prune",
+        help="Remove all idle slot-cached run environments",
+        description=(
+            "Remove all idle controlled run environments in the current PIPX_HOME. "
+            "Environments with a live holder (creation, installation or application) "
+            "are preserved. The stored cache-slot limit is not removed."
+        ),
+    )
+    return p
 
 
 def _add_runpip(subparsers, venv_completer: VenvCompleter, shared_parser: argparse.ArgumentParser) -> None:
@@ -1036,6 +1112,7 @@ def get_command_parser() -> Tuple[argparse.ArgumentParser, Dict[str, argparse.Ar
     if constants.LINUX:
         _add_app_owner(subparsers, shared_parser, completer_venvs.use)
     subparsers_with_subcommands["interpreter"] = _add_interpreter(subparsers, shared_parser)
+    subparsers_with_subcommands["run-cache"] = _add_run_cache(subparsers, shared_parser)
     _add_run(subparsers, shared_parser)
     _add_runpip(subparsers, completer_venvs.use, shared_parser)
     _add_ensurepath(subparsers, shared_parser)
@@ -1213,6 +1290,7 @@ def cli() -> ExitCode:
         parser, subparsers = get_command_parser()
         argcomplete.autocomplete(parser)
         parsed_pipx_args = parser.parse_args()
+        validate_cache_slots_args(parsed_pipx_args)
         setup(parsed_pipx_args)
         check_args(parsed_pipx_args)
         if not parsed_pipx_args.command:

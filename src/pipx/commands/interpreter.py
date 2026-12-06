@@ -1,13 +1,14 @@
 import logging
 import subprocess
 from pathlib import Path
-from typing import List
+from typing import List, Set
 
 from packaging import version
 
 from pipx import commands, constants, paths, standalone_python
 from pipx.animate import animate
 from pipx.pipx_metadata_file import PipxMetadata
+from pipx.run_cache import RunCacheManager
 from pipx.util import is_paths_relative, rmdir
 from pipx.venv import Venv, VenvContainer
 
@@ -16,6 +17,11 @@ logger = logging.getLogger(__name__)
 
 def get_installed_standalone_interpreters() -> List[Path]:
     return [python_dir for python_dir in paths.ctx.standalone_python_cachedir.iterdir() if python_dir.is_dir()]
+
+
+def get_run_cache_interpreter_roots() -> Set[Path]:
+    """Interpreter directories under PIPX_HOME/py referenced by managed run-cache envs."""
+    return RunCacheManager(paths.ctx.home).referenced_interpreter_roots()
 
 
 def get_venvs_using_standalone_interpreter(venv_container: VenvContainer) -> List[Venv]:
@@ -36,19 +42,39 @@ def get_interpreter_users(interpreter: Path, venvs: List[Venv]) -> List[PipxMeta
     ]
 
 
+def _is_run_cache_referenced(interpreter: Path, run_cache_roots: Set[Path]) -> bool:
+    try:
+        interpreter_resolved = interpreter.resolve()
+    except OSError:
+        interpreter_resolved = Path(interpreter.absolute())
+    for root in run_cache_roots:
+        if root == interpreter or root.resolve() == interpreter_resolved:
+            return True
+        if is_paths_relative(interpreter, root) or is_paths_relative(root, interpreter):
+            return True
+    return False
+
+
 def list_interpreters(
     venv_container: VenvContainer,
 ):
     interpreters = get_installed_standalone_interpreters()
     venvs = get_venvs_using_standalone_interpreter(venv_container)
+    run_cache_roots = get_run_cache_interpreter_roots()
     output: list[str] = []
     output.append(f"Standalone interpreters are in {paths.ctx.standalone_python_cachedir}")
     for interpreter in interpreters:
         output.append(f"Python {interpreter.name}")
         used_in = get_interpreter_users(interpreter, venvs)
+        referenced_by_run_cache = _is_run_cache_referenced(interpreter, run_cache_roots)
         if used_in:
             output.append("    Used in:")
             output.extend(f"     - {p.main_package.package} {p.main_package.package_version}" for p in used_in)
+            if referenced_by_run_cache:
+                output.append("     - run-cache environment(s)")
+        elif referenced_by_run_cache:
+            output.append("    Used in:")
+            output.append("     - run-cache environment(s)")
         else:
             output.append("    Unused")
 
@@ -61,9 +87,16 @@ def prune_interpreters(
 ):
     interpreters = get_installed_standalone_interpreters()
     venvs = get_venvs_using_standalone_interpreter(venv_container)
+    run_cache_roots = get_run_cache_interpreter_roots()
     removed = []
     for interpreter in interpreters:
         if get_interpreter_users(interpreter, venvs):
+            continue
+        # Managed run-cache environments reference their selected interpreter
+        # from the moment their placeholder is created until the environment
+        # itself is deleted; idle environments keep the reference too.
+        if _is_run_cache_referenced(interpreter, run_cache_roots):
+            logger.info("Keeping standalone interpreter %s referenced by a run-cache environment", interpreter)
             continue
         rmdir(interpreter, safe_rm=True)
         removed.append(interpreter.name)

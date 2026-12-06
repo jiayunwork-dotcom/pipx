@@ -60,6 +60,14 @@
 
 {{run}}
 
+### pipx run-cache
+
+{{runcache}}
+
+### pipx run-cache prune
+
+{{runcacheprune}}
+
 ### pipx runpip
 
 {{runpip}}

@@ -6,7 +6,8 @@ from pipx.commands.interpreter import list_interpreters, prune_interpreters, upg
 from pipx.commands.list_packages import list_packages
 from pipx.commands.pin import pin, unpin
 from pipx.commands.reinstall import reinstall, reinstall_all
-from pipx.commands.run import run
+from pipx.commands.run import run, run_cached
+from pipx.commands.run_cache import prune_run_cache
 from pipx.commands.run_pip import run_pip
 from pipx.commands.uninject import uninject
 from pipx.commands.uninstall import uninstall, uninstall_all
@@ -17,6 +18,8 @@ __all__ = [
     "upgrade_all",
     "upgrade_shared",
     "run",
+    "run_cached",
+    "prune_run_cache",
     "install",
     "install_all",
     "inject",

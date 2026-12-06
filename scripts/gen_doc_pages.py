@@ -8,9 +8,15 @@ import mkdocs_gen_files
 from jinja2 import Environment, FileSystemLoader
 
 
-def get_help(cmd: Optional[str]) -> str:
+def get_help(cmd: Optional[object] = None) -> str:
+    if cmd is None:
+        cmd_args: list[str] = []
+    elif isinstance(cmd, str):
+        cmd_args = [cmd]
+    else:
+        cmd_args = list(cmd)
     base = ["pipx"]
-    args = base + ([cmd] if cmd else []) + ["--help"]
+    args = base + cmd_args + ["--help"]
     env_patch = os.environ.copy()
     env_patch["PATH"] = os.pathsep.join([str(Path(sys.executable).parent)] + env_patch["PATH"].split(os.pathsep))
     content = check_output(args, text=True, env=env_patch)
@@ -38,6 +44,8 @@ params = {
     "appowner": get_help("app-owner"),
     "interpreter": get_help("interpreter"),
     "run": get_help("run"),
+    "runcache": get_help("run-cache"),
+    "runcacheprune": get_help(["run-cache", "prune"]),
     "runpip": get_help("runpip"),
     "ensurepath": get_help("ensurepath"),
     "environment": get_help("environment"),

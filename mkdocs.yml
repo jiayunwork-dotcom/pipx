@@ -32,6 +32,7 @@ nav:
   - Docs: "docs.md"
   - Troubleshooting: "troubleshooting.md"
   - Examples: "examples.md"
+  - Slot-limited run cache: "run-cache.md"
   - Comparison to Other Tools: "comparisons.md"
   - How pipx works: "how-pipx-works.md"
   - Programs to Try: "programs-to-try.md"
